@@ -1,5 +1,22 @@
 """Run with: streamlit run app.py"""
+import shutil
+from pathlib import Path
+
 import streamlit as st
+
+# The files were uploaded to GitHub without folders, so sort them into folders here.
+ROOT = Path(__file__).parent
+FOLDERS = {
+    "backend": ["services.py", "savings.py", "recommendations.py"],
+    "database": ["db.py", "schema.sql"],
+    "frontend": ["alerts.py", "dashboard.py", "predictions.py", "prepare.py", "upload.py"],
+}
+for folder, names in FOLDERS.items():
+    (ROOT / folder).mkdir(exist_ok=True)
+    (ROOT / folder / "__init__.py").touch()
+    for name in names:
+        if (ROOT / name).exists():
+            shutil.copy(ROOT / name, ROOT / folder / name)
 
 from backend.services import get_readings
 from frontend import alerts, dashboard, predictions, upload
