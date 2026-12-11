@@ -21,20 +21,53 @@ for folder, names in FOLDERS.items():
 import numpy as np
 import pandas as pd
 import plotly.express as px
+import plotly.graph_objects as go
 
 from backend.services import get_anomaly_alerts, get_readings, get_summary, save_readings
 from frontend import upload
 from frontend.prepare import add_baseline, forecast_next_day, from_wide
 
 st.set_page_config(page_title="GreenCampus AI", page_icon="🌿", layout="wide")
-GREEN = ["#2e9e5b", "#f2a93b", "#3b82c4", "#9b6bd3", "#e5615b"]
+GREEN = ["#7fa65a", "#b07d4f", "#5b93b5", "#c9a66b", "#4f8a74"]
 NAMES = {"electricity_kwh": "Actual", "predicted_kwh": "Expected"}
 
 
 def chart(fig):
-    fig.update_layout(margin=dict(l=0, r=0, t=10, b=0), legend_title_text="",
+    fig.update_layout(template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)",
+                      plot_bgcolor="rgba(0,0,0,0)",
+                      margin=dict(l=0, r=0, t=10, b=0), legend_title_text="",
                       xaxis_title="", yaxis_title="kWh")
     st.plotly_chart(fig)
+
+
+def campus_view(df, alerts):
+    totals = df.groupby("building_id")["electricity_kwh"].sum()
+    latest = df["timestamp"].max()
+    fig, labels = go.Figure(), []
+    for i, (name, kwh) in enumerate(totals.items()):
+        times = alerts.loc[alerts["building_id"] == name, "timestamp"]
+        if (times > latest - pd.Timedelta("1D")).any():
+            color, status = "#c4553d", "Alert today"
+        elif (times > latest - pd.Timedelta("7D")).any():
+            color, status = "#d19a45", "Alert this week"
+        else:
+            color, status = "#7fa65a", "Normal"
+        x, y = (i % 4) * 1.7, (i // 4) * 1.7
+        h = 0.3 + 1.5 * kwh / max(totals.max(), 1)
+        fig.add_trace(go.Mesh3d(
+            x=[x, x + 1, x + 1, x] * 2, y=[y, y, y + 1, y + 1] * 2,
+            z=[0] * 4 + [h] * 4, alphahull=0, color=color, flatshading=True,
+            name=name, hovertemplate=f"{name}<br>{kwh:,.0f} kWh<br>{status}<extra></extra>"))
+        labels.append((x + 0.5, y + 0.5, h + 0.25, name.replace("_", " ")))
+    xs, ys, zs, names = zip(*labels)
+    fig.add_trace(go.Scatter3d(x=xs, y=ys, z=zs, text=names, mode="text", hoverinfo="skip"))
+    hidden = dict(visible=False)
+    fig.update_layout(template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", height=460,
+                      showlegend=False, margin=dict(l=0, r=0, t=0, b=0),
+                      scene=dict(xaxis=hidden, yaxis=hidden, zaxis=hidden, aspectmode="data"))
+    st.plotly_chart(fig)
+    st.caption("Height shows energy used. Green: normal · Ochre: alert this week · "
+               "Rust: alert in the last day of data. Illustrative layout, not a real map.")
 
 
 def load_demo():
@@ -87,11 +120,18 @@ st.caption(f"{choice} · {start:%d %b %Y} to {end:%d %b %Y}")
 
 if "Dashboard" in page:
     s = get_summary(building, start, end, tariff=tariff)
-    for col, label, value in zip(st.columns(4),
-            ["Energy used", "Alerts", "Avoidable energy", "Possible savings"],
-            [f"{s['total_kwh']:,.0f} kWh", f"{s['alerts']:,}",
-             f"{s['avoidable_kwh']:,.0f} kWh", f"₹{s['avoidable_cost']:,.0f}"]):
-        col.metric(label, value, border=True)
+    left, middle, right = st.columns([1, 2.6, 1])
+    with left:
+        st.metric("Energy used", f"{s['total_kwh']:,.0f} kWh", border=True)
+        st.metric("Estimated CO₂", f"{s['total_kwh'] * 0.71 / 1000:,.1f} t", border=True,
+                  help="Assumes about 0.71 kg CO₂ per kWh of grid electricity.")
+        st.metric("Peak reading", f"{df['electricity_kwh'].max():,.0f} kWh", border=True)
+    with middle:
+        campus_view(df, alerts)
+    with right:
+        st.metric("Alerts", f"{s['alerts']:,}", border=True)
+        st.metric("Avoidable energy", f"{s['avoidable_kwh']:,.0f} kWh", border=True)
+        st.metric("Possible savings", f"₹{s['avoidable_cost']:,.0f}", border=True)
 
     st.subheader("Daily consumption")
     daily = df.set_index("timestamp")[list(NAMES)].resample("D").sum(min_count=1)
